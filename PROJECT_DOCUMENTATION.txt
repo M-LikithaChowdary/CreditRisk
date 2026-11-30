@@ -1,0 +1,696 @@
+CREDITGUARD AI
+COMPLETE PROJECT DOCUMENTATION
+
+Document purpose
+================
+This document describes the complete CreditGuard AI project as currently implemented and deployed. It explains the product, architecture, frontend, backend, machine-learning pipeline, Firebase services, deployment setup, environment variables, user roles, security rules, local development, production deployment, and known limitations.
+
+This file is a local project document. It has intentionally not been committed or pushed to GitHub.
+
+1. PROJECT OVERVIEW
+===================
+CreditGuard AI is a web application for explainable credit-risk assessment. A customer or employee enters financial and verification information. The backend runs a trained XGBoost model and returns a risk decision, probability values, credit score, explanations, and improvement advice.
+
+The project has two main application layers:
+
+1. React frontend
+   - Provides the user interface.
+   - Handles navigation, forms, authentication state, dashboards, and reports.
+   - Reads and writes account and history data through Firebase.
+   - Calls the deployed Flask machine-learning API for predictions.
+
+2. Flask machine-learning backend
+   - Provides REST API endpoints.
+   - Loads the trained model from a Joblib file.
+   - Performs preprocessing, prediction, SHAP explainability, and optional AI summaries.
+   - Sends assessment result emails through SendGrid.
+   - Runs statelessly; user and assessment persistence is handled by Firestore from the frontend.
+
+Current live services
+=====================
+Frontend:
+https://creditfairness.web.app
+
+Backend API:
+https://creditguard-ml.onrender.com
+
+GitHub repository:
+https://github.com/manidharc7/credit-risk-scorecard-main
+
+Firebase project:
+creditfairness
+
+2. SYSTEM ARCHITECTURE
+======================
+
+Browser
+  |
+  | React/Vite application
+  |
+  +--> Firebase Authentication
+  |       - Customer and employee login
+  |       - Email/password authentication
+  |       - Optional Google and phone authentication support
+  |
+  +--> Cloud Firestore
+  |       - User profiles
+  |       - Customer records
+  |       - Assessment history
+  |       - Security rules enforce access by role and ownership
+  |
+  +--> Render-hosted Flask API
+          - Prediction
+          - SHAP explanations
+          - Optional Groq summary
+          - SendGrid email delivery
+
+The frontend is hosted by Firebase Hosting. The backend is hosted by Render using the Dockerfile in the backend directory. Firestore is the production data store. The machine-learning API is stateless and does not use the old SQLite persistence design.
+
+3. FRONTEND
+===========
+
+Frontend location
+-----------------
+frontend/
+
+Frontend technologies
+--------------------
+- React 19: component-based user interface.
+- Vite: development server and production bundler.
+- JavaScript: application implementation language.
+- React Router: client-side route handling.
+- HashRouter: allows routes to work on Firebase Hosting without server-side route rewrites.
+- Firebase JavaScript SDK: Firebase Authentication and Firestore access.
+- CSS: custom design system using variables, reusable styles, transitions, and animations.
+- ESLint: JavaScript and React code-quality checks.
+
+Frontend scripts
+----------------
+Run these commands from frontend/:
+
+npm install
+npm run dev
+npm run build
+npm run lint
+npm run preview
+
+Meaning of scripts:
+- npm run dev: starts the local Vite development server.
+- npm run build: creates the production bundle in frontend/dist.
+- npm run lint: checks JavaScript and React source files.
+- npm run preview: serves the production build locally.
+
+Frontend routes
+---------------
+/                    Welcome page
+/employee-login      Employee login
+/employee-signup     Employee registration
+/employee-dashboard  Employee credit assessment dashboard
+/employee-history    Employee assessment history
+/admin               Admin user-management panel
+/customer-login      Customer login
+/customer-signup     Customer registration
+/customer-dashboard  Customer self-assessment dashboard
+/customer-profile    Customer profile
+
+Route protection
+----------------
+ProtectedRoute checks the authenticated user and role before rendering protected pages.
+
+Employee-only pages:
+- Employee dashboard
+- Employee history
+
+Customer-only pages:
+- Customer dashboard
+- Customer profile
+
+Admin-only page:
+- Admin panel
+
+Frontend source organization
+----------------------------
+frontend/src/App.jsx
+- Defines the application routes.
+- Wraps the application in authentication, toast, and page-transition providers.
+
+frontend/src/context/
+- AuthContext.jsx: authentication provider and current-user state.
+- ToastContext.jsx: notification state.
+- useAuth.js: authentication hook.
+- useToast.js: toast notification hook.
+
+frontend/src/components/
+- ProtectedRoute.jsx: role and authentication guard.
+- Sidebar.jsx: dashboard navigation.
+- PageTransition.jsx: route transition wrapper.
+- AssessmentDetailModal.jsx: assessment detail display.
+- CompleteProfileForm.jsx: profile completion form.
+- SocialAuthButtons.jsx: optional social authentication controls.
+
+frontend/src/firebase/
+- config.js: initializes Firebase and exposes the backend API base URL.
+- auth.js: signup, login, logout, profile creation, and optional social/phone auth helpers.
+- assessments.js: Firestore assessment creation and retrieval helpers.
+- customers.js: customer-related Firestore helpers.
+
+frontend/src/pages/
+- welcome.jsx: landing and portal selection.
+- customerLogin.jsx and customerSignup.jsx: customer account screens.
+- CustomerDashboard.jsx: customer assessment workflow.
+- CustomerProfile.jsx: customer profile view/edit workflow.
+- employeeLogin.jsx and employeeSignup.jsx: employee account screens.
+- EmployeeDashboard.jsx: employee assessment workflow and result actions.
+- EmployeeHistory.jsx: shared employee assessment history.
+- AdminPanel.jsx: user roster and employee admin promotion controls.
+
+4. BACKEND
+==========
+
+Backend location
+----------------
+backend/
+
+Backend technologies
+--------------------
+- Python 3.11: runtime.
+- Flask 3.1.3: REST API framework.
+- Flask-CORS 6.0.5: browser cross-origin support.
+- Gunicorn 23.0.0: production WSGI server in the container.
+- Pandas: tabular data preparation.
+- NumPy: numerical operations.
+- Scikit-learn: preprocessing pipelines and model utilities.
+- XGBoost: trained credit-risk classifier.
+- SHAP: model explainability.
+- Joblib: loading the serialized model pipeline.
+- python-dotenv: local environment-variable loading.
+- Requests: HTTP requests used by integrations.
+- Groq SDK: optional AI-written summary generation.
+- SendGrid HTTP API: assessment email delivery.
+- Docker: repeatable backend packaging and deployment.
+
+Backend dependency file
+-----------------------
+backend/requirements.txt contains pinned runtime package versions. This keeps local and hosted environments more consistent.
+
+Backend API endpoints
+--------------------
+GET /
+Health check endpoint. It returns the API status and model name.
+
+Example response:
+{
+  "message": "CreditGuard AI ML API is running",
+  "model": "XGBoost",
+  "status": "ready"
+}
+
+POST /predict
+Employee assessment endpoint. Receives a complete customer assessment payload, runs the model, and returns the prediction, probabilities, score, explanations, advice, and customer information.
+
+POST /customer/predict
+Customer self-assessment endpoint. Receives a customer assessment payload and returns the model result without backend persistence.
+
+POST /send-result
+Sends an assessment result to the customer through SendGrid. It receives the customer details and result information from the frontend.
+
+Backend request flow
+--------------------
+1. Flask receives JSON data.
+2. The shared assessment function validates and prepares the data.
+3. The saved preprocessing pipeline transforms categorical and numerical values.
+4. XGBoost calculates the risk prediction and probabilities.
+5. SHAP calculates feature contributions.
+6. The backend translates important contributions into readable explanations.
+7. Improvement advice is generated from the relevant financial factors.
+8. Groq may generate an optional summary if GROQ_API_KEY is configured.
+9. Flask returns a JSON response to the frontend.
+
+5. MACHINE-LEARNING SYSTEM
+==========================
+
+Model file
+----------
+backend/models/credit_risk_model.pkl
+
+The file contains the trained preprocessing and XGBoost classification pipeline.
+
+Model development files
+-----------------------
+backend/ml/inspect_data.py
+- Inspects the source dataset and its columns.
+
+backend/ml/train.py
+- Trains and compares machine-learning approaches.
+- Includes preprocessing and evaluation utilities.
+
+backend/ml/final_model.py
+- Builds the final model pipeline and saves the production model.
+
+backend/ml/explain.py
+- Supports model explanation work with SHAP.
+
+backend/ml/fairness.py
+- Performs fairness and bias analysis across relevant groups.
+
+Dataset
+-------
+backend/data/creditguard_synthetic_credit_risk_dataset.csv
+
+The project uses a synthetic credit-risk dataset for development and demonstration.
+
+Typical assessment factors
+--------------------------
+- Age
+- Sex
+- Employment type
+- Employment years
+- Monthly income
+- CIBIL score
+- Past loans
+- On-time payments
+- Late payments
+- Defaults
+- Existing loans
+- Existing EMI
+- Credit utilization
+- Debt-to-income ratio
+- Bank balance
+- Savings balance
+- New loan amount
+- Loan duration
+- Loan purpose
+- Identity verification
+- Address verification
+- Employment verification
+- Background verification
+- Collateral availability
+
+Prediction outputs
+------------------
+- Decision
+- Risk label
+- Credit score
+- Good-credit probability
+- Poor-credit probability
+- SHAP explanation list
+- Improvement advice
+- Optional AI summary
+
+Explainability
+--------------
+SHAP values identify which processed features influenced the prediction. The backend maps these factors to plain-language explanations so users can understand why a result was produced.
+
+Groq is optional. It receives already-computed facts and creates an additional narrative summary. If GROQ_API_KEY is missing, the main prediction and SHAP explanations continue to work and the AI summary is omitted.
+
+Fairness
+--------
+The fairness analysis is located in backend/ml/fairness.py. It is used during model development to inspect model behavior across customer groups. It does not replace legal, compliance, or human review requirements.
+
+6. FIREBASE SERVICES
+====================
+
+Firebase project
+----------------
+Project ID: creditfairness
+
+Firebase services used
+----------------------
+- Firebase Authentication
+- Cloud Firestore
+- Firebase Hosting
+
+Firebase configuration files
+----------------------------
+firebase.json
+- Defines Firebase Hosting output directory: frontend/dist.
+- Defines the single-page application rewrite to index.html.
+- References Firestore rules and indexes.
+
+firestore.rules
+- Defines read/write access by authentication state, role, ownership, and admin status.
+
+firestore.indexes.json
+- Defines Firestore indexes required for supported queries.
+
+Firestore collections
+---------------------
+users
+- User profile documents.
+- Stores identity and role-related profile information.
+- Includes role, phone, name, employee details, and admin flags as appropriate.
+
+customers
+- Customer records created or referenced during employee workflows.
+
+assessments
+- Completed employee-run assessment history.
+- Customer-owned self-assessment records may also be stored according to the current frontend workflow and Firestore rules.
+
+Firebase Authentication
+-----------------------
+The application supports:
+- Email/password authentication.
+- Google authentication helper support.
+- Phone authentication helper support.
+
+Email/password must be enabled in Firebase Console. Google and phone providers must also be enabled if those user-interface options are used.
+
+7. USER ROLES AND PERMISSIONS
+=============================
+
+Customer
+--------
+- Creates and uses a customer account.
+- Completes self-assessment.
+- Views their own profile and permitted assessment information.
+- Receives prediction explanations and improvement advice.
+
+Employee
+--------
+- Creates and uses an employee account.
+- Runs assessments for customers.
+- Saves employee-run assessments to Firestore.
+- Views shared employee assessment history.
+- Can send assessment results by email.
+
+Admin
+-----
+- Is an employee promoted by the super admin.
+- Has employee capabilities.
+- Can access the Admin Panel.
+- Can view user information and perform permitted admin actions.
+
+Super Admin
+-----------
+The configured super-admin email is:
+
+manidharc@gmail.com
+
+The super admin is recognized by the Firestore rules using the verified Firebase Authentication email. The account should first be registered through the Employee portal. The super admin can promote or demote employees as Admin users.
+
+8. DATA FLOW
+============
+
+Customer self-assessment
+------------------------
+1. Customer signs in through Firebase Authentication.
+2. Customer enters financial information in the React dashboard.
+3. React sends the payload to POST /customer/predict.
+4. Flask runs XGBoost and SHAP.
+5. Flask returns the result.
+6. React displays the decision, score, probabilities, explanations, and advice.
+7. Firestore rules control any customer-owned persistence performed by the frontend.
+
+Employee assessment
+-------------------
+1. Employee signs in through Firebase Authentication.
+2. Employee enters customer and financial information.
+3. React sends the payload to POST /predict.
+4. Flask runs the model and explanations.
+5. React displays the result.
+6. React stores the assessment in Firestore as an authenticated client.
+7. Other permitted employees/admins can view the shared history.
+8. The employee can request POST /send-result to email the result.
+
+9. ENVIRONMENT VARIABLES
+========================
+
+Frontend file
+-------------
+frontend/.env
+
+Frontend variables
+------------------
+VITE_FIREBASE_API_KEY
+Firebase web application API key.
+
+VITE_FIREBASE_AUTH_DOMAIN
+Firebase Authentication domain.
+
+VITE_FIREBASE_PROJECT_ID
+Current project ID: creditfairness.
+
+VITE_FIREBASE_STORAGE_BUCKET
+Firebase storage bucket configuration.
+
+VITE_FIREBASE_MESSAGING_SENDER_ID
+Firebase messaging sender ID.
+
+VITE_FIREBASE_APP_ID
+Firebase web application ID.
+
+VITE_API_BASE_URL
+Backend base URL.
+Current production value:
+https://creditguard-ml.onrender.com
+
+Backend file
+------------
+backend/.env
+
+Backend variables
+------------------
+SENDGRID_API_KEY
+SendGrid API key used for sending assessment emails.
+
+SENDGRID_FROM_EMAIL
+Verified SendGrid sender email. Current sender:
+manidharc@gmail.com
+
+SENDGRID_FROM_NAME
+Displayed sender name. Current default:
+CreditGuard AI
+
+ALLOWED_ORIGIN
+The exact public frontend origin allowed by CORS.
+Current production value:
+https://creditfairness.web.app
+
+GROQ_API_KEY
+Optional key for AI-generated result summaries.
+
+Secret handling
+---------------
+frontend/.env and backend/.env are ignored by Git. They must never be committed to GitHub or pasted into public documentation. Hosted services receive their secret values through their own environment-variable dashboards.
+
+10. DEPLOYMENT
+==============
+
+Backend deployment
+------------------
+The backend is deployed on Render using render.yaml.
+
+render.yaml defines:
+- Service name: creditguard-ml.
+- Docker runtime.
+- Root directory: backend.
+- Free plan.
+- Health check path: /.
+- Secret environment variables configured manually in Render.
+
+backend/Dockerfile:
+- Uses Python 3.11 slim.
+- Installs libgomp1 required by XGBoost.
+- Installs backend/requirements.txt.
+- Copies app.py and models/.
+- Uses the PORT environment variable.
+- Runs Gunicorn with one worker, multiple threads, and no request timeout.
+
+Frontend deployment
+-------------------
+The frontend is built with Vite and deployed to Firebase Hosting.
+
+Build:
+
+cd frontend
+npm ci
+npm run lint
+npm run build
+cd ..
+firebase deploy --only hosting --project creditfairness
+
+The Firebase Hosting public directory is frontend/dist.
+
+Firestore deployment
+--------------------
+From the project root:
+
+firebase login
+firebase use creditfairness
+firebase deploy --only firestore:rules,firestore:indexes
+
+Current deployment result
+-------------------------
+Frontend:
+https://creditfairness.web.app
+
+Backend:
+https://creditguard-ml.onrender.com
+
+Health test:
+
+Invoke-WebRequest https://creditguard-ml.onrender.com/
+
+Expected status: HTTP 200.
+
+11. LOCAL DEVELOPMENT
+=====================
+
+Start the backend
+-----------------
+Open a terminal in the project root:
+
+cd backend
+python -m pip install -r requirements.txt
+python app.py
+
+Local backend URL:
+http://127.0.0.1:5000
+
+Start the frontend
+------------------
+Open another terminal:
+
+cd frontend
+npm install
+npm run dev
+
+Local frontend URL is normally:
+http://127.0.0.1:5173
+
+For local development, set frontend/.env:
+
+VITE_API_BASE_URL=http://127.0.0.1:5000
+
+For production builds, set it to:
+
+VITE_API_BASE_URL=https://creditguard-ml.onrender.com
+
+12. GITHUB WORKFLOW
+===================
+
+The source repository is:
+https://github.com/manidharc7/credit-risk-scorecard-main
+
+Pushing code to GitHub updates the repository only. It does not automatically deploy Firebase Hosting with the current setup.
+
+Backend Render deployment may auto-deploy from the master branch if Auto-Deploy is enabled in Render.
+
+Frontend changes require:
+1. Update frontend source.
+2. Set the correct frontend/.env value.
+3. Run npm run build.
+4. Run firebase deploy --only hosting.
+
+The local environment files are ignored and are not included in GitHub commits.
+
+13. TESTING AND VALIDATION
+==========================
+
+Frontend checks:
+
+cd frontend
+npm run lint
+npm run build
+
+Backend syntax check:
+
+cd backend
+python -m py_compile app.py
+
+Backend health check:
+
+Invoke-WebRequest https://creditguard-ml.onrender.com/
+
+Frontend health check:
+
+Invoke-WebRequest https://creditfairness.web.app/
+
+Expected result:
+- Frontend returns HTTP 200.
+- Backend returns HTTP 200 and status ready.
+
+14. COST AND CAPACITY
+=====================
+
+The current deployment uses Firebase Hosting/Firestore and the Render free web-service plan.
+
+Suitable usage:
+- Academic projects.
+- Demonstrations.
+- Small pilots.
+- Approximately 100 members with low or moderate usage.
+
+Free-tier limitations:
+- Render can sleep after inactivity.
+- The first request after sleep can be slow.
+- Free-tier compute and bandwidth quotas apply.
+- Firebase Authentication, Firestore, and Hosting quotas apply.
+- SendGrid quotas and account restrictions apply.
+- 100 simultaneous prediction requests have not been load-tested.
+
+For larger or production-critical usage, add monitoring, rate limiting, request validation, Firebase token verification in the backend, stronger logging, backups, and paid or scalable hosting.
+
+15. SECURITY NOTES
+==================
+
+Current safeguards:
+- Environment files are excluded from Git.
+- Firestore rules restrict access by authentication, ownership, and role.
+- Firebase Authentication manages login identity.
+- Firebase Hosting uses HTTPS.
+- Render provides HTTPS for the backend.
+- CORS can be restricted using ALLOWED_ORIGIN.
+
+Important improvement needed before serious public use:
+- Backend endpoints currently do not verify Firebase ID tokens directly.
+- CORS is not authentication.
+- Public prediction endpoints can be called by any client that knows the URL.
+- The email endpoint should have authentication, validation, rate limiting, and abuse protection.
+- Add monitoring and alerting for failed requests and email abuse.
+- Use a secrets manager or hosting-provider secret store rather than exposing keys in shell history.
+
+16. KNOWN OPERATIONAL NOTES
+===========================
+
+- Render free services may require a warm-up request after sleeping.
+- The model is a serialized artifact and should be loaded with compatible Python ML library versions.
+- The model was originally serialized with a different scikit-learn version than one local environment, so version consistency should be maintained for future retraining.
+- The frontend production build can produce a large JavaScript bundle warning; this does not currently block deployment.
+- The original project contained a SQLite database implementation, but the current application architecture uses Firestore for account and assessment persistence.
+- Do not expose or commit backend/.env or frontend/.env.
+- Do not place API keys in this documentation file.
+
+17. QUICK START SUMMARY
+=======================
+
+Local:
+
+cd backend
+python app.py
+
+In a second terminal:
+
+cd frontend
+npm run dev
+
+Production frontend:
+
+cd frontend
+npm run build
+cd ..
+firebase deploy --only hosting --project creditfairness
+
+Production URLs:
+
+Frontend:
+https://creditfairness.web.app
+
+Backend:
+https://creditguard-ml.onrender.com
+
+GitHub:
+https://github.com/manidharc7/credit-risk-scorecard-main
+
+END OF DOCUMENTATION
